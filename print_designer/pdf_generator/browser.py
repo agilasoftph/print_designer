@@ -131,16 +131,11 @@ class Browser:
 		options = self.options
 		# open header and footer pages
 		self._open_header_footer_pages()
-		# load update_page_no.js in the html
+		# page scripts are disabled in chromium, so update_page_no.js is run through CDP in run_page_no_script.
 		script_path = frappe.get_app_path(
 			"print_designer", "print_designer", "page", "print_designer", "update_page_no.js"
 		)
-		# Create script tag
-		script_tag = soup.new_tag("script")
-		script_html = frappe.read_file(script_path)
-		script_tag.append(soup.new_string(script_html))
-		# Append script to <head>
-		soup.head.append(script_tag)
+		self.page_no_script = frappe.read_file(script_path)
 
 		# get tags to pass to header template.
 		head = soup.find("head").contents
@@ -365,23 +360,25 @@ class Browser:
 			css=css,
 		)
 
+	def run_page_no_script(self, page, expression):
+		page.evaluate(f"(() => {{\n{self.page_no_script}\n{expression}\n}})();", await_promise=True)
+
 	def update_header_footer_page(self):
 		if not self.header_page and not self.footer_page:
 			return
 		total_pages = len(self.body_pdf.pages)
-		# function is added to html from update_page_no.js
 		if self.header_page:
 			if self.is_header_dynamic:
-				self.header_page.evaluate(
+				self.run_page_no_script(
+					self.header_page,
 					f"clone_and_update('{ '#header-render-container' if self.is_print_designer else '.wrapper'}', {total_pages}, {1 if self.is_print_designer else 0}, 'Header', 1);",
-					await_promise=True,
 				)
 
 		if self.footer_page:
 			if self.is_footer_dynamic:
-				self.footer_page.evaluate(
+				self.run_page_no_script(
+					self.footer_page,
 					f"clone_and_update('{ '#footer-render-container' if self.is_print_designer else '.wrapper'}', {total_pages}, {1 if self.is_print_designer else 0}, 'Footer', 1);",
-					await_promise=True,
 				)
 
 	def update_header_footer_page_pd(self):
@@ -389,17 +386,16 @@ class Browser:
 			return
 		if not self.header_page and not self.footer_page:
 			return
-		# function is added to html from update_page_no.js
 		if self.header_page and not self.is_header_dynamic:
-			self.header_page.evaluate(
+			self.run_page_no_script(
+				self.header_page,
 				"clone_and_update('#header-render-container', 0, 1, 'Header', 0);",
-				await_promise=True,
 			)
 
 		if self.footer_page and not self.is_footer_dynamic:
-			self.footer_page.evaluate(
+			self.run_page_no_script(
+				self.footer_page,
 				"clone_and_update('#footer-render-container', 0, 1, 'Footer', 0);",
-				await_promise=True,
 			)
 
 	def _open_header_footer_pages(self):

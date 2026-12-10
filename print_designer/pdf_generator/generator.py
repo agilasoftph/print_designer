@@ -138,6 +138,7 @@ class FrappePDFGenerator:
 					"--disable-gpu",
 					"--no-sandbox",
 					"--no-first-run",
+					"--disable-javascript",
 					"",
 				]
 			else:
@@ -178,6 +179,8 @@ class FrappePDFGenerator:
 					"--enable-use-zoom-for-dsf=false",
 					"--use-angle",
 					"--headless",
+					# page scripts are also disabled per page in Page.disable_script_execution.
+					"--disable-javascript",
 					"--hide-scrollbars",
 					"--mute-audio",
 					"--blink-settings=primaryHoverType=2,availableHoverTypes=2,primaryPointerType=4,availablePointerTypes=4",

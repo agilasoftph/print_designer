@@ -4,6 +4,25 @@
     {% endif %}
 {% endmacro %}
 
+{%- macro safe_field_value(value, fieldtype) -%}
+    {%- if fieldtype in ['Text Editor', 'HTML Editor', 'Markdown Editor'] -%}
+        {%- set allowed = ['p', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'sub', 'sup', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'code'] -%}
+        {%- set ns = namespace(v=(value | string) | replace('\x01', '') | replace('\x02', '')) -%}
+        {%- set ns.v = ns.v | replace('<br>', '\x01br\x02') | replace('<br/>', '\x01br\x02') | replace('<br />', '\x01br\x02') -%}
+        {%- for tag in allowed -%}
+            {%- set ns.v = ns.v | replace('<' ~ tag ~ '>', '\x01' ~ tag ~ '\x02') | replace('</' ~ tag ~ '>', '\x01/' ~ tag ~ '\x02') -%}
+        {%- endfor -%}
+        {%- set ns.v = ns.v | striptags | forceescape | string -%}
+        {%- set ns.v = ns.v | replace('\x01br\x02', '<br>') -%}
+        {%- for tag in allowed -%}
+            {%- set ns.v = ns.v | replace('\x01' ~ tag ~ '\x02', '<' ~ tag ~ '>') | replace('\x01/' ~ tag ~ '\x02', '</' ~ tag ~ '>') -%}
+        {%- endfor -%}
+        {{- ns.v | replace('\x01', '') | replace('\x02', '') -}}
+    {%- else -%}
+        {{- (value if value is not none else '') | string | forceescape | replace('&lt;br&gt;', '<br>') -}}
+    {%- endif -%}
+{%- endmacro -%}
+
 {%- macro spanvalue(field, element, row, send_to_jinja) -%}
     {%- if field.is_static -%}
         {% if field.parseJinja %}
@@ -13,26 +32,26 @@
         {% endif %}
     {%- elif field.doctype -%}
         {%- set value = _(frappe.db.get_value(field.doctype, doc[field.parentField], field.fieldname)) -%}
-        {{ frappe.format(value, {'fieldtype': field.fieldtype, 'options': field.options}) }}
+        {{ safe_field_value(frappe.format(value, {'fieldtype': field.fieldtype, 'options': field.options}), field.fieldtype) }}
     {%- elif row -%}
         {%- if field.fieldtype == "Image" and row.get(field['options']) -%}
-            <img class="print-item-image" src="{{ row.get(field['options']) }}" alt="">
+            <img class="print-item-image" src="{{ row.get(field['options']) | e }}" alt="">
         {%- elif field.fieldtype == "Signature" -%}
             {%- if doc.get_formatted(field.fieldname) != "/assets/frappe/images/signature-placeholder.png" -%}
-                <img class="print-item-image" src="{{doc.get_formatted(field.fieldname)}}" alt="">
+                <img class="print-item-image" src="{{ doc.get_formatted(field.fieldname) | e }}" alt="">
             {%- endif -%}
         {%- else -%}
-            {{row.get_formatted(field.fieldname)}}
+            {{ safe_field_value(row.get_formatted(field.fieldname), field.fieldtype) }}
         {%- endif -%}
     {%- else -%}
         {%- if field.fieldtype == "Image" and doc.get(field['options']) -%}
-            <img class="print-item-image" src="{{ doc.get(field['options']) }}" alt="">
+            <img class="print-item-image" src="{{ doc.get(field['options']) | e }}" alt="">
         {%- elif field.fieldtype == "Signature" -%}
             {%- if doc.get_formatted(field.fieldname) != "/assets/frappe/images/signature-placeholder.png" -%}
-                <img class="print-item-image" src="{{doc.get_formatted(field.fieldname)}}" alt="">
+                <img class="print-item-image" src="{{ doc.get_formatted(field.fieldname) | e }}" alt="">
             {%- endif -%}
         {%- else -%}
-            {{doc.get_formatted(field.fieldname)}}
+            {{ safe_field_value(doc.get_formatted(field.fieldname), field.fieldtype) }}
         {%- endif -%}
     {%- endif -%}
 {%- endmacro -%}
