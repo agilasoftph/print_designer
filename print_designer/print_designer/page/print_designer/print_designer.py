@@ -5,9 +5,21 @@ import frappe
 from frappe.model.document import BaseDocument
 from frappe.utils.jinja import get_jenv
 
+# Same role as the print-designer Page. Caller-supplied Jinja runs with Frappe's
+# render globals, which can read records without permission checks.
+TEMPLATE_PREVIEW_ROLE = "System Manager"
+
+
+def _get_preview_doc(doctype, docname):
+	doc = frappe.get_doc(doctype, docname)
+	doc.check_permission("read")
+	return doc
+
 
 @frappe.whitelist(allow_guest=False)
 def render_user_text_withdoc(string, doctype, docname=None, row=None, send_to_jinja=None):
+	frappe.only_for(TEMPLATE_PREVIEW_ROLE)
+
 	if not row:
 		row = {}
 	if not send_to_jinja:
@@ -15,8 +27,7 @@ def render_user_text_withdoc(string, doctype, docname=None, row=None, send_to_ji
 
 	if not docname or docname == "":
 		return render_user_text(string=string, doc={}, row=row, send_to_jinja=send_to_jinja)
-	doc = frappe.get_cached_doc(doctype, docname)
-	doc.check_permission()
+	doc = _get_preview_doc(doctype, docname)
 	return render_user_text(string=string, doc=doc, row=row, send_to_jinja=send_to_jinja)
 
 
@@ -25,7 +36,6 @@ def get_meta(doctype):
 	return frappe.get_meta(doctype).as_dict()
 
 
-@frappe.whitelist(allow_guest=False)
 def render_user_text(string, doc, row=None, send_to_jinja=None):
 	if not row:
 		row = {}
@@ -74,6 +84,8 @@ def render_user_text(string, doc, row=None, send_to_jinja=None):
 
 @frappe.whitelist(allow_guest=False)
 def get_data_from_main_template(string, doctype, docname=None, settings=None):
+	frappe.only_for(TEMPLATE_PREVIEW_ROLE)
+
 	if not settings:
 		settings = {}
 
@@ -94,7 +106,7 @@ def get_data_from_main_template(string, doctype, docname=None, settings=None):
 	if not docname or docname == "":
 		doc = {}
 	else:
-		doc = frappe.get_cached_doc(doctype, docname)
+		doc = _get_preview_doc(doctype, docname)
 
 	jenv = get_jenv()
 	try:
