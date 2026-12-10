@@ -2,22 +2,31 @@ import re
 from typing import Literal
 
 import frappe
+from frappe import _
 from frappe.model.document import BaseDocument
 from frappe.utils.jinja import get_jenv
 
 
+def check_print_designer_access():
+	# These methods compile caller-supplied Jinja, which can query any table, so they are
+	# limited to the same role as the Print Designer page.
+	if "System Manager" not in frappe.get_roles():
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+
 @frappe.whitelist(allow_guest=False)
 def render_user_text_withdoc(string, doctype, docname=None, row=None, send_to_jinja=None):
+	check_print_designer_access()
 	if not row:
 		row = {}
 	if not send_to_jinja:
 		send_to_jinja = {}
 
 	if not docname or docname == "":
-		return render_user_text(string=string, doc={}, row=row, send_to_jinja=send_to_jinja)
+		return _render_user_text(string=string, doc={}, row=row, send_to_jinja=send_to_jinja)
 	doc = frappe.get_cached_doc(doctype, docname)
 	doc.check_permission()
-	return render_user_text(string=string, doc=doc, row=row, send_to_jinja=send_to_jinja)
+	return _render_user_text(string=string, doc=doc, row=row, send_to_jinja=send_to_jinja)
 
 
 @frappe.whitelist(allow_guest=False)
@@ -27,6 +36,11 @@ def get_meta(doctype):
 
 @frappe.whitelist(allow_guest=False)
 def render_user_text(string, doc, row=None, send_to_jinja=None):
+	check_print_designer_access()
+	return _render_user_text(string=string, doc=doc, row=row, send_to_jinja=send_to_jinja)
+
+
+def _render_user_text(string, doc, row=None, send_to_jinja=None):
 	if not row:
 		row = {}
 	if not send_to_jinja:
@@ -74,6 +88,7 @@ def render_user_text(string, doc, row=None, send_to_jinja=None):
 
 @frappe.whitelist(allow_guest=False)
 def get_data_from_main_template(string, doctype, docname=None, settings=None):
+	check_print_designer_access()
 	if not settings:
 		settings = {}
 
@@ -95,6 +110,7 @@ def get_data_from_main_template(string, doctype, docname=None, settings=None):
 		doc = {}
 	else:
 		doc = frappe.get_cached_doc(doctype, docname)
+		doc.check_permission()
 
 	jenv = get_jenv()
 	try:
