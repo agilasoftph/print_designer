@@ -61,7 +61,7 @@
 >
 <div
     style="width:100%;height:100%;
-background-image: url('{{frappe.get_url()}}{{value}}');
+background-image: url('{{frappe.get_url()}}{{ value | e }}');
 "
     class="image {{ element.classes | join(' ') }}"
 ></div>
@@ -137,6 +137,24 @@ background-image: url('{{frappe.get_url()}}{{value}}');
     {% endif %}
 </div>
 {%- endmacro %}
+{%- macro safe_field_value(value, fieldtype) -%}
+    {%- if fieldtype in ['Text Editor', 'HTML Editor', 'Markdown Editor'] -%}
+        {%- set allowed = ['p', 'b', 'strong', 'i', 'em', 'u', 's', 'strike', 'sub', 'sup', 'ul', 'ol', 'li', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'blockquote', 'pre', 'code'] -%}
+        {%- set ns = namespace(v=(value | string) | replace('\x01', '') | replace('\x02', '')) -%}
+        {%- set ns.v = ns.v | replace('<br>', '\x01br\x02') | replace('<br/>', '\x01br\x02') | replace('<br />', '\x01br\x02') -%}
+        {%- for tag in allowed -%}
+            {%- set ns.v = ns.v | replace('<' ~ tag ~ '>', '\x01' ~ tag ~ '\x02') | replace('</' ~ tag ~ '>', '\x01/' ~ tag ~ '\x02') -%}
+        {%- endfor -%}
+        {%- set ns.v = ns.v | striptags | forceescape | string -%}
+        {%- set ns.v = ns.v | replace('\x01br\x02', '<br>') -%}
+        {%- for tag in allowed -%}
+            {%- set ns.v = ns.v | replace('\x01' ~ tag ~ '\x02', '<' ~ tag ~ '>') | replace('\x01/' ~ tag ~ '\x02', '</' ~ tag ~ '>') -%}
+        {%- endfor -%}
+        {{- ns.v | replace('\x01', '') | replace('\x02', '') -}}
+    {%- else -%}
+        {{- (value if value is not none else '') | string | forceescape | replace('&lt;br&gt;', '<br>') -}}
+    {%- endif -%}
+{%- endmacro -%}
 {%- macro render_spanvalue(field, element, row, send_to_jinja) -%}
 {%- if field.is_static -%}
     {% if field.parseJinja %}
@@ -146,11 +164,11 @@ background-image: url('{{frappe.get_url()}}{{value}}');
     {% endif %}
 {%- elif field.doctype -%}
 {%- set value = _(frappe.db.get_value(field.doctype, doc[field.parentField], field.fieldname)) -%}
-{{ frappe.format(value, {'fieldtype': field.fieldtype, 'options': field.options}) }}
+{{ safe_field_value(frappe.format(value, {'fieldtype': field.fieldtype, 'options': field.options}), field.fieldtype) }}
 {%- elif row -%}
-{{row.get_formatted(field.fieldname)}}
+{{ safe_field_value(row.get_formatted(field.fieldname), field.fieldtype) }}
 {%- else -%}
-{{doc.get_formatted(field.fieldname)}}
+{{ safe_field_value(doc.get_formatted(field.fieldname), field.fieldtype) }}
 {%- endif -%}{%- endmacro -%}
 <!-- third Arg is row which is not sent outside table -->
 {% macro render_spantag(field, element, row = {}, send_to_jinja = {}) -%}

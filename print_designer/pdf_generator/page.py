@@ -36,6 +36,7 @@ class Page:
 		self.frame_id = None
 		self.get_frame_id_on_demand()
 		self.set_media_emulation("print")
+		self.disable_script_execution()
 		self.set_cookies()
 
 	# TODO: make send to return future and don't wait for it by default.
@@ -68,6 +69,12 @@ class Page:
 		"""Set media emulation for the page."""
 		return self.send("Emulation.setEmulatedMedia", {"media": media_type})
 
+	def disable_script_execution(self):
+		# --disable-javascript is not honoured by headless chromium; Runtime.evaluate still works.
+		result, error = self.send("Emulation.setScriptExecutionDisabled", {"value": True})
+		if error:
+			raise RuntimeError(f"Error disabling script execution: {error}")
+
 	def set_cookies(self):
 		if frappe.session and frappe.session.sid and hasattr(frappe.local, "request"):
 			domain = frappe.utils.get_host_name().split(":", 1)[0]
@@ -76,6 +83,8 @@ class Page:
 				"value": frappe.session.sid,
 				"domain": domain,
 				"sameSite": "Strict",
+				"httpOnly": True,
+				"secure": True,
 			}
 			result, error = self.send("Network.enable")
 			if error:
