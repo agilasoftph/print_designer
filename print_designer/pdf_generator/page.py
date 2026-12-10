@@ -1,7 +1,9 @@
 import asyncio
 import base64
+import os
+import stat
 import time
-import urllib
+import urllib.parse
 from io import BytesIO
 
 import frappe
@@ -13,6 +15,70 @@ from print_designer.pdf import get_host_url
 CDP commands documentation can be found here.
 https://chromedevtools.github.io/devtools-protocol/
 """
+
+
+class LocalResourceDenied(Exception):
+	pass
+
+
+def _is_within(path, root):
+	return path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _opened_path(fd, path):
+	"""Return the real path of the file behind fd, or None if it is no longer the file at path."""
+	proc_link = f"/proc/self/fd/{fd}"
+	if os.path.islink(proc_link):
+		return os.readlink(proc_link)
+	try:
+		opened, current = os.fstat(fd), os.stat(path)
+	except OSError:
+		return None
+	if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+		return None
+	return path
+
+
+def read_local_resource(path):
+	"""Return the base64 content of a decoded files/ or assets/ path.
+
+	Returns None when the path is not a local resource or does not exist, and raises
+	LocalResourceDenied when it would be read from outside its root directory.
+	"""
+	parts = path.split("/")
+	if parts[0] not in ("files", "assets") or len(parts) < 2:
+		return None
+	if any(part in ("", ".", "..") for part in parts[1:]) or "\x00" in path:
+		raise LocalResourceDenied(path)
+
+	if parts[0] == "files":
+		# public/files holds user uploads, so symlinks must not lead out of it.
+		root = os.path.realpath(frappe.utils.get_site_path("public", "files"))
+		target = os.path.realpath(os.path.join(root, *parts[1:]))
+	else:
+		# assets/<app> is normally a symlink that bench creates to the app's public folder.
+		root = os.path.realpath(os.path.join(os.path.abspath("assets"), parts[1]))
+		target = os.path.realpath(os.path.join(root, *parts[2:]))
+	if target != root and not _is_within(target, root):
+		raise LocalResourceDenied(path)
+
+	try:
+		fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+	except FileNotFoundError:
+		return None
+	except OSError as e:
+		raise LocalResourceDenied(path) from e
+	try:
+		opened = _opened_path(fd, target)
+		if opened is None or (opened != root and not _is_within(opened, root)):
+			raise LocalResourceDenied(path)
+		if not stat.S_ISREG(os.fstat(fd).st_mode):
+			raise LocalResourceDenied(path)
+		with os.fdopen(fd, "rb", closefd=False) as handle:
+			content = handle.read()
+	finally:
+		os.close(fd)
+	return base64.b64encode(content).decode("utf-8")
 
 
 class Page:
@@ -130,12 +196,18 @@ class Page:
 				url = params["request"]["url"]
 
 				if url.startswith(get_host_url()):
-					path = url.replace(get_host_url(), "").split("?v", 1)[0]
-					if path.startswith("assets/") or path.startswith("files/"):
-						path = urllib.parse.unquote(path)
-						if path.startswith("files/"):
-							path = frappe.utils.get_site_path("public", path)
-						content = frappe.read_file(path, as_base64=True)
+					path = urllib.parse.urlsplit(url[len(get_host_url()) :]).path
+					path = urllib.parse.unquote(path)
+					try:
+						content = read_local_resource(path)
+					except LocalResourceDenied:
+						self.session.send(
+							"Fetch.failRequest",
+							{"requestId": data["request_id"], "errorReason": "AccessDenied"},
+							return_future=True,
+						)
+						return
+					if content is not None:
 						response_headers = []
 						# write logic to handle all file types as required
 						if path.endswith(".svg"):
