@@ -97,11 +97,31 @@ def find_or_download_chromium_executable():
 	if not exec_path.exists():
 		click.echo("Chromium is not available. downloading...")
 		download_chromium()
+	elif _is_installed_chromium_outdated(chromium_dir):
+		click.echo("Installed Chromium does not match the configured version. downloading...")
+		download_chromium()
 
 	if not exec_path.exists():
 		click.echo("Error while downloading chrome")
 
 	return str(exec_path)
+
+
+CHROMIUM_SOURCE_FILE = ".download_url"
+
+
+def _is_installed_chromium_outdated(chromium_dir):
+	try:
+		download_url = get_chromium_download_url()
+	except Exception:
+		# Keep a manually provided binary on platforms we cannot download for.
+		return False
+
+	source_file = os.path.join(chromium_dir, CHROMIUM_SOURCE_FILE)
+	if not os.path.exists(source_file):
+		return True
+	with open(source_file) as f:
+		return f.read().strip() != download_url
 
 
 def download_chromium():
@@ -164,6 +184,9 @@ def download_chromium():
 			exec_path = os.path.join(renamed_dir, executable_path[1])
 			make_chromium_executable(exec_path)
 
+		with open(os.path.join(chromium_dir, CHROMIUM_SOURCE_FILE), "w") as f:
+			f.write(download_url)
+
 		click.echo(f"Chromium is ready to use at: {chromium_dir}")
 	except requests.Timeout:
 		click.echo("Download timed out. Check your internet connection.")
@@ -189,30 +212,27 @@ def get_chromium_download_url():
 		return chrome_download_url
 
 	"""
-	We are going to use chrome-for-testing builds but unfortunately it doesn't have linux arm64 https://github.com/GoogleChromeLabs/chrome-for-testing/issues/1
-	so we will use playwright's fallback builds for linux arm64
-	TODO: we will also use the fallback builds for windows arm
+	We use Google's chrome-for-testing builds on every platform, including linux arm64.
+	Pick the current Stable version from https://googlechromelabs.github.io/chrome-for-testing/
+	and make sure chrome-headless-shell is published for every platform listed below.
+	TODO: windows arm
 	https://community.arm.com/arm-community-blogs/b/tools-software-ides-blog/posts/native-chromium-builds-windows-on-arm
 	"""
-	"""
-	To find the CHROME_VERSION AND CHROME_FALLBACK_VERSION, follow these steps:
-	1. Visit the GitHub Actions page for Playwright: https://github.com/microsoft/playwright/actions/workflows/roll_browser_into_playwright.yml
-	2. Open the latest job run.
-	3. Navigate to the "Roll to New Browser Version" step.
-	4. In the logs, look for a line similar to:
-		Downloading Chromium 133.0.6943.16 (playwright build v1155)
-		Here, the first number (e.g., 133.0.6943.16) is the CHROME_VERSION, and the second number (e.g., 1155) is the CHROME_FALLBACK_VERSION.
-	"""
-	# Using Google's chrome-for-testing-public builds for most platforms. (close to end user experience)
-	# For Linux ARM64, we use Playwright's Chromium builds due to the lack of official support.
-
+	linux_arm64_path = "%s/linux-arm64/chrome-headless-shell-linux-arm64.zip"
 	download_path = {
 		"linux64": "%s/linux64/chrome-headless-shell-linux64.zip",
 		"mac-arm64": "%s/mac-arm64/chrome-headless-shell-mac-arm64.zip",
 		"mac-x64": "%s/mac-x64/chrome-headless-shell-mac-x64.zip",
 		"win32": "%s/win32/chrome-headless-shell-win32.zip",
 		"win64": "%s/win64/chrome-headless-shell-win64.zip",
+		"ubuntu20.04-arm64": linux_arm64_path,
+		"ubuntu22.04-arm64": linux_arm64_path,
+		"ubuntu24.04-arm64": linux_arm64_path,
+		"debian11-arm64": linux_arm64_path,
+		"debian12-arm64": linux_arm64_path,
 	}
+	# Playwright no longer publishes linux arm64 builds; only used when
+	# `playwright_chromium_version` is set in common_site_config.json.
 	linux_arm_download_path = {
 		"ubuntu20.04-arm64": "%s/chromium-headless-shell-linux-arm64.zip",
 		"ubuntu22.04-arm64": "%s/chromium-headless-shell-linux-arm64.zip",
@@ -223,29 +243,26 @@ def get_chromium_download_url():
 
 	platform_key = calculate_platform()
 
-	version = "133.0.6943.35"
-	playwright_build_version = "1157"
+	version = "160.0.8195.19"
 
 	base_url = "https://storage.googleapis.com/chrome-for-testing-public/"
 	playwright_base_url = "https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/"
 
 	# Overwrite with values from common_site_config.json ( escape hatch )
 	version = common_config.get("chromium_version", version)
-	playwright_build_version = common_config.get(
-		"playwright_chromium_version", playwright_build_version
-	)
+	playwright_build_version = common_config.get("playwright_chromium_version", None)
 	# make sure that you have all required flavours at correct urls
 	base_url = common_config.get("chromium_download_base_url", base_url)
 	playwright_base_url = common_config.get(
 		"playwright_chromium_download_base_url", playwright_base_url
 	)
 
-	if platform_key in download_path:
-		relative_path = download_path[platform_key]
-	elif platform_key in linux_arm_download_path:
+	if playwright_build_version and platform_key in linux_arm_download_path:
 		version = playwright_build_version
 		base_url = playwright_base_url
 		relative_path = linux_arm_download_path[platform_key]
+	elif platform_key in download_path:
+		relative_path = download_path[platform_key]
 	else:
 		frappe.throw(
 			f"No download path configured or Chromium download not available for platform: {platform_key}"
