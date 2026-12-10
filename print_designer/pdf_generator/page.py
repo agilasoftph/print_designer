@@ -1,7 +1,8 @@
 import asyncio
 import base64
+import os
 import time
-import urllib
+import urllib.parse
 from io import BytesIO
 
 import frappe
@@ -13,6 +14,64 @@ from print_designer.pdf import get_host_url
 CDP commands documentation can be found here.
 https://chromedevtools.github.io/devtools-protocol/
 """
+
+# Remote origins the renderer may fetch from (Google Fonts used by print formats).
+ALLOWED_REMOTE_ORIGINS = frozenset(
+	{
+		("https", "fonts.googleapis.com", 443),
+		("https", "fonts.gstatic.com", 443),
+	}
+)
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
+def _origin(parts):
+	"""Return (scheme, hostname, port) of a parsed URL, or None unless it is plain http(s)."""
+	scheme = (parts.scheme or "").lower()
+	if scheme not in _DEFAULT_PORTS or not parts.hostname:
+		return None
+	if parts.username is not None or parts.password is not None:
+		return None
+	try:
+		port = parts.port
+	except ValueError:
+		return None
+	return (scheme, parts.hostname.lower(), port or _DEFAULT_PORTS[scheme])
+
+
+def _is_allowed_remote_url(url):
+	return _origin(urllib.parse.urlsplit(url)) in ALLOWED_REMOTE_ORIGINS
+
+
+def _contained_path(base_dir, relative_path):
+	base_dir = os.path.abspath(base_dir)
+	path = os.path.abspath(os.path.join(base_dir, relative_path))
+	if os.path.commonpath([base_dir, path]) != base_dir or path == base_dir:
+		return None
+	return path
+
+
+def _local_resource_path(url):
+	"""Map a same-site `files/` or `assets/` URL to a path on disk, or return None."""
+	host = urllib.parse.urlsplit(get_host_url())
+	request = urllib.parse.urlsplit(url)
+	host_origin = _origin(host)
+	if not host_origin or _origin(request) != host_origin:
+		return None
+
+	base_path = host.path if host.path.endswith("/") else host.path + "/"
+	if not request.path.startswith(base_path):
+		return None
+	path = urllib.parse.unquote(request.path[len(base_path) :])
+	if "\x00" in path or "\\" in path:
+		return None
+
+	if path.startswith("files/"):
+		return _contained_path(frappe.utils.get_site_path("public", "files"), path[len("files/") :])
+	if path.startswith("assets/"):
+		return _contained_path("assets", path[len("assets/") :])
+	return None
 
 
 class Page:
@@ -119,44 +178,53 @@ class Page:
 		return intercept_and_fulfill
 
 	def intercept_request_for_local_resources(self, url_pattern="*"):
-		"""Starts intercepting network requests for the given target_id and URL pattern."""
-		data = {}
+		"""Starts intercepting network requests for the given target_id and URL pattern.
+
+		Same-site `files/` and `assets/` URLs are served from disk, the Google Fonts
+		origins are allowed through, and every other request is failed so the
+		server-side browser never fetches attacker-chosen (e.g. internal) URLs.
+		"""
 
 		def on_request_paused_event(future, response):
 			"""Callback for when a request is paused (intercepted)."""
 			params = response.get("params")
-			if params and params.get("requestId"):
-				data["request_id"] = params["requestId"]
-				url = params["request"]["url"]
+			if not (params and params.get("requestId")):
+				return
+			request_id = params["requestId"]
+			url = (params.get("request") or {}).get("url") or ""
 
-				if url.startswith(get_host_url()):
-					path = url.replace(get_host_url(), "").split("?v", 1)[0]
-					if path.startswith("assets/") or path.startswith("files/"):
-						path = urllib.parse.unquote(path)
-						if path.startswith("files/"):
-							path = frappe.utils.get_site_path("public", path)
-						content = frappe.read_file(path, as_base64=True)
-						response_headers = []
-						# write logic to handle all file types as required
-						if path.endswith(".svg"):
-							response_headers.append({"name": "Content-Type", "value": "image/svg+xml"})
-						if content:
-							self.session.send(
-								"Fetch.fulfillRequest",
-								{
-									"requestId": data["request_id"],
-									"responseCode": 200,  # actually hande the response code from the request
-									"responseHeaders": response_headers,
-									"body": content,
-								},
-								return_future=True,
-							)
-							return
+			path = _local_resource_path(url)
+			if path:
+				content = frappe.read_file(path, as_base64=True)
+				if content:
+					response_headers = []
+					# write logic to handle all file types as required
+					if path.endswith(".svg"):
+						response_headers.append({"name": "Content-Type", "value": "image/svg+xml"})
+					self.session.send(
+						"Fetch.fulfillRequest",
+						{
+							"requestId": request_id,
+							"responseCode": 200,  # actually hande the response code from the request
+							"responseHeaders": response_headers,
+							"body": content,
+						},
+						return_future=True,
+					)
+					return
+			elif _is_allowed_remote_url(url):
 				self.session.send(
 					"Fetch.continueRequest",
-					{"requestId": data["request_id"]},
+					{"requestId": request_id},
 					return_future=True,
 				)
+				return
+
+			self.session.send(
+				"Fetch.failRequest",
+				{"requestId": request_id, "errorReason": "BlockedByClient"},
+				return_future=True,
+			)
 
 		# Start listening for requestPaused event
 		self.session.start_listener(
