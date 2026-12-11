@@ -137,7 +137,18 @@ def get_image_docfields():
     # Fetch custom image fields
     custom_fields = fetch_image_fields("Custom Field", "dt")
 
-    return standard_fields + custom_fields
+    readable = {}
+
+    def can_read(doctype):
+        if doctype not in readable:
+            try:
+                readable[doctype] = bool(frappe.has_permission(doctype, "read"))
+            except frappe.DoesNotExistError:
+                readable[doctype] = False
+        return readable[doctype]
+
+    # The queries above bypass permissions, so only expose fields of DocTypes the caller can read.
+    return [field for field in standard_fields + custom_fields if field.parent and can_read(field.parent)]
 
 
 @frappe.whitelist()
