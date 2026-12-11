@@ -516,57 +516,74 @@ class QueryBuilder:
 		return Query(table)
 
 
-frappe = types.ModuleType("frappe")
-frappe.PermissionError = PermissionError
-frappe.DoesNotExistError = DoesNotExistError
-frappe.whitelist = whitelist
-frappe.is_whitelisted = is_whitelisted
-frappe.get_meta = get_meta
-frappe.get_roles = get_roles
-frappe.has_permission = has_permission
-frappe.only_for = only_for
-frappe.throw = throw
-frappe.call = call
-frappe.get_attr = get_attr
-frappe.get_module = get_module
-frappe.override_whitelisted_method = override_whitelisted_method
-frappe.whitelisted = whitelisted
-frappe.guest_methods = guest_methods
-frappe.allowed_http_methods_for_whitelisted_func = allowed_http_methods_for_whitelisted_func
-frappe.qb = QueryBuilder()
-frappe.session = Session(user="Guest")
-frappe.flags = AttrDict(in_test=False, in_install=False, in_uninstall=False, in_safe_exec=False)
-frappe.local = AttrDict(
-	session=frappe.session,
-	flags=frappe.flags,
-	form_dict=AttrDict(),
-	request=AttrDict(method="GET"),
-	role_permissions={},
-)
-frappe.form_dict = frappe.local.form_dict
+def _install_framework_stub():
+	"""Install the stand-in only when this file is imported outside a Frappe process.
 
-model = types.ModuleType("frappe.model")
-document = types.ModuleType("frappe.model.document")
-document.BaseDocument = BaseDocument
-base_document = types.ModuleType("frappe.model.base_document")
-base_document.BaseDocument = BaseDocument
-utils = types.ModuleType("frappe.utils")
-jinja = types.ModuleType("frappe.utils.jinja")
-jinja.get_jenv = lambda: None
-permissions_module = types.ModuleType("frappe.permissions")
-permissions_module.has_permission = has_permission
-permissions_module.get_roles = get_roles
-permissions_module.get_role_permissions = get_role_permissions
+	bench run-tests imports every test_*.py after the real frappe package is loaded.
+	Replacing that package would break the rest of the suite. pytest, which is how
+	these tests are run, does not load a site, so the stand-in is installed then.
+	"""
+	global frappe, page
+	existing = sys.modules.get("frappe")
+	if existing is not None and getattr(existing, "__file__", None):
+		frappe = existing
+		page = sys.modules.get("print_designer.print_designer.page.print_designer.print_designer")
+		return
 
-sys.modules["frappe"] = frappe
-sys.modules["frappe.model"] = model
-sys.modules["frappe.model.document"] = document
-sys.modules["frappe.model.base_document"] = base_document
-sys.modules["frappe.utils"] = utils
-sys.modules["frappe.utils.jinja"] = jinja
-sys.modules["frappe.permissions"] = permissions_module
+	frappe = types.ModuleType("frappe")
+	frappe.PermissionError = PermissionError
+	frappe.DoesNotExistError = DoesNotExistError
+	frappe.whitelist = whitelist
+	frappe.is_whitelisted = is_whitelisted
+	frappe.get_meta = get_meta
+	frappe.get_roles = get_roles
+	frappe.has_permission = has_permission
+	frappe.only_for = only_for
+	frappe.throw = throw
+	frappe.call = call
+	frappe.get_attr = get_attr
+	frappe.get_module = get_module
+	frappe.override_whitelisted_method = override_whitelisted_method
+	frappe.whitelisted = whitelisted
+	frappe.guest_methods = guest_methods
+	frappe.allowed_http_methods_for_whitelisted_func = allowed_http_methods_for_whitelisted_func
+	frappe.qb = QueryBuilder()
+	frappe.session = Session(user="Guest")
+	frappe.flags = AttrDict(in_test=False, in_install=False, in_uninstall=False, in_safe_exec=False)
+	frappe.local = AttrDict(
+		session=frappe.session,
+		flags=frappe.flags,
+		form_dict=AttrDict(),
+		request=AttrDict(method="GET"),
+		role_permissions={},
+	)
+	frappe.form_dict = frappe.local.form_dict
 
-page = importlib.import_module("print_designer.print_designer.page.print_designer.print_designer")
+	model = types.ModuleType("frappe.model")
+	document = types.ModuleType("frappe.model.document")
+	document.BaseDocument = BaseDocument
+	base_document = types.ModuleType("frappe.model.base_document")
+	base_document.BaseDocument = BaseDocument
+	utils = types.ModuleType("frappe.utils")
+	jinja = types.ModuleType("frappe.utils.jinja")
+	jinja.get_jenv = lambda: None
+	permissions_module = types.ModuleType("frappe.permissions")
+	permissions_module.has_permission = has_permission
+	permissions_module.get_roles = get_roles
+	permissions_module.get_role_permissions = get_role_permissions
+
+	sys.modules["frappe"] = frappe
+	sys.modules["frappe.model"] = model
+	sys.modules["frappe.model.document"] = document
+	sys.modules["frappe.model.base_document"] = base_document
+	sys.modules["frappe.utils"] = utils
+	sys.modules["frappe.utils.jinja"] = jinja
+	sys.modules["frappe.permissions"] = permissions_module
+
+	page = importlib.import_module("print_designer.print_designer.page.print_designer.print_designer")
+
+
+_install_framework_stub()
 
 
 def set_user(user):
