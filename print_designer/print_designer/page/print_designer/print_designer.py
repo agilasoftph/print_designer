@@ -221,6 +221,88 @@ def convert_uom(
 	)
 
 
+MAX_BARCODE_VALUE_LENGTH = 80
+MAX_BARCODE_IMAGE_EDGE_PX = 8192
+MAX_BARCODE_TEXT_LENGTH = 80
+MAX_BARCODE_TEXT_NEWLINES = 2
+
+QRCODE_INT_OPTION_LIMITS = {
+	"scale": (1, 10),
+	"quiet_zone": (0, 4),
+}
+
+# Lengths are millimetres, font_size is points, dpi is pixels per inch.
+LINEAR_BARCODE_NUMBER_OPTION_LIMITS = {
+	"module_width": (0.2, 0.5),
+	"module_height": (1, 20),
+	"quiet_zone": (0, 10),
+	"dpi": (72, 300),
+	"margin_top": (0, 5),
+	"margin_bottom": (0, 5),
+	"font_size": (0, 24),
+	"text_distance": (0, 5),
+	"text_line_distance": (0, 5),
+}
+
+# python-barcode copies every option that matches a writer attribute onto the
+# writer (including font_path, format and mode), so only these are forwarded.
+LINEAR_BARCODE_PASSTHROUGH_OPTIONS = ("foreground", "background", "write_text", "center_text")
+
+
+def _bounded_number(name, value, minimum, maximum, integer=False):
+	if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+		frappe.throw(f"Barcode option {name} must be a number")
+	try:
+		number = float(value)
+	except ValueError:
+		frappe.throw(f"Barcode option {name} must be a number")
+	if not minimum <= number <= maximum:
+		frappe.throw(f"Barcode option {name} must be between {minimum} and {maximum}")
+	if integer:
+		if number != int(number):
+			frappe.throw(f"Barcode option {name} must be a whole number")
+		return int(number)
+	return number
+
+
+def _validate_barcode_value_length(barcode_value):
+	if len(str(barcode_value)) > MAX_BARCODE_VALUE_LENGTH:
+		frappe.throw(f"Barcode value must be at most {MAX_BARCODE_VALUE_LENGTH} characters")
+
+
+def _validate_barcode_image_size(width_px, height_px):
+	if not (
+		0 < width_px <= MAX_BARCODE_IMAGE_EDGE_PX and 0 < height_px <= MAX_BARCODE_IMAGE_EDGE_PX
+	):
+		frappe.throw(
+			f"Barcode image would be {width_px}x{height_px} pixels; "
+			f"each side must be at most {MAX_BARCODE_IMAGE_EDGE_PX} pixels"
+		)
+
+
+def _sanitize_linear_barcode_options(options):
+	if not isinstance(options, dict):
+		frappe.throw("Barcode options must be an object")
+
+	sanitized = {key: options[key] for key in LINEAR_BARCODE_PASSTHROUGH_OPTIONS if key in options}
+	for key, (minimum, maximum) in LINEAR_BARCODE_NUMBER_OPTION_LIMITS.items():
+		if key in options:
+			sanitized[key] = _bounded_number(key, options[key], minimum, maximum)
+
+	if "text" in options:
+		text = options["text"]
+		if not isinstance(text, str):
+			frappe.throw("Barcode option text must be a string")
+		if len(text) > MAX_BARCODE_TEXT_LENGTH or text.count("\n") > MAX_BARCODE_TEXT_NEWLINES:
+			frappe.throw(
+				f"Barcode option text must be at most {MAX_BARCODE_TEXT_LENGTH} characters "
+				f"and {MAX_BARCODE_TEXT_NEWLINES + 1} lines"
+			)
+		sanitized["text"] = text
+
+	return sanitized
+
+
 @frappe.whitelist()
 def get_barcode(
 	barcode_format, barcode_value, options=None, width=None, height=None, png_base64=False
@@ -248,10 +330,21 @@ def get_barcode(
 	if barcode_format == "qrcode":
 		return get_qrcode(barcode_value, options, png_base64)
 
+	_validate_barcode_value_length(barcode_value)
+	options = _sanitize_linear_barcode_options(options)
+
 	from io import BytesIO
 
 	import barcode
-	from barcode.writer import ImageWriter, SVGWriter
+	from barcode.writer import ImageWriter, SVGWriter, mm2px
+
+	class PDImageWriter(ImageWriter):
+		def _init(self, code):
+			width_mm, height_mm = self.calculate_size(len(code[0]), len(code))
+			_validate_barcode_image_size(
+				int(mm2px(width_mm, self.dpi)), int(mm2px(height_mm, self.dpi))
+			)
+			ImageWriter._init(self, code)
 
 	class PDSVGWriter(SVGWriter):
 		def __init__(self):
@@ -279,7 +372,7 @@ def get_barcode(
 		return (
 			f"Barcode format {barcode_format} not supported. Valid formats are: {barcode.PROVIDED_BARCODES}"
 		)
-	writer = ImageWriter() if png_base64 else PDSVGWriter()
+	writer = PDImageWriter() if png_base64 else PDSVGWriter()
 	barcode_class = barcode.get_barcode_class(barcode_format)
 
 	try:
@@ -314,15 +407,26 @@ def get_qrcode(barcode_value, options=None, png_base64=False):
 		options = {}
 
 	options = frappe.parse_json(options)
+	if not isinstance(options, dict):
+		frappe.throw("Barcode options must be an object")
 	options = {
 		"scale": options.get("scale", 5),
 		"module_color": options.get("module_color", "#000000"),
 		"background": options.get("background", "#ffffff"),
 		"quiet_zone": options.get("quiet_zone", 1),
 	}
+	for key, (minimum, maximum) in QRCODE_INT_OPTION_LIMITS.items():
+		options[key] = _bounded_number(key, options[key], minimum, maximum, integer=True)
+	if png_base64:
+		_validate_barcode_value_length(barcode_value)
+
 	qr = pyqrcode.create(barcode_value)
 	stream = BytesIO()
 	if png_base64:
+		from pyqrcode.builder import _get_png_size
+
+		edge = _get_png_size(qr.version, options["scale"], options["quiet_zone"])
+		_validate_barcode_image_size(edge, edge)
 		qrcode_svg = qr.png_as_base64_str(**options)
 	else:
 		options.update(
