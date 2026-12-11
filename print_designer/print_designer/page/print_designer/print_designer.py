@@ -22,6 +22,7 @@ def render_user_text_withdoc(string, doctype, docname=None, row=None, send_to_ji
 
 @frappe.whitelist(allow_guest=False)
 def get_meta(doctype):
+	frappe.only_for("System Manager")
 	return frappe.get_meta(doctype).as_dict()
 
 
@@ -114,6 +115,8 @@ def get_data_from_main_template(string, doctype, docname=None, settings=None):
 
 @frappe.whitelist(allow_guest=False)
 def get_image_docfields():
+    frappe.only_for("System Manager")
+
     def fetch_image_fields(table_name, parent_field_name):
         table = frappe.qb.DocType(table_name)
         return (
