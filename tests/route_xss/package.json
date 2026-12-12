@@ -1,0 +1,12 @@
+{
+  "name": "print-designer-route-xss-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test_reflected_route_xss.mjs"
+  },
+  "dependencies": {
+    "jquery": "3.7.1",
+    "puppeteer-core": "24.15.0"
+  }
+}
