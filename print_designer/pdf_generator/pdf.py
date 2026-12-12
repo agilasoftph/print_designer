@@ -16,20 +16,17 @@ def before_request():
 			)
 			or "wkhtmltopdf"
 		)
-	if frappe.request.path == "/api/method/frappe.utils.print_format.download_pdf" and frappe.local.form_dict.pdf_generator == "chrome":
-		# Initialize the browser
-		FrappePDFGenerator()
-		return
+	# Chromium is started lazily by get_pdf, which download_pdf only reaches after
+	# validate_print_permission. Starting it here would let unauthenticated callers spawn it.
 
 
 def after_request():
-	if (
-		frappe.request.path == "/api/method/frappe.utils.print_format.download_pdf"
-		and FrappePDFGenerator._instance
-	):
-		# Not Heavy operation as if proccess is not available it returns
-		if not FrappePDFGenerator().USE_PERSISTENT_CHROMIUM:
-			FrappePDFGenerator()._close_browser()
+	if frappe.request.path != "/api/method/frappe.utils.print_format.download_pdf":
+		return
+	# Use the existing instance: calling FrappePDFGenerator() here can start a new Chromium.
+	generator = FrappePDFGenerator._instance
+	if generator and not getattr(generator, "USE_PERSISTENT_CHROMIUM", False):
+		generator._close_browser()
 
 
 @measure_time
