@@ -159,17 +159,33 @@ const set_current_doc = async (format_name) => {
 	);
 };
 
+const escape_html = (text) =>
+	String(text).replace(
+		/[&<>"'`]/g,
+		(char) =>
+			({
+				"&": "&amp;",
+				"<": "&lt;",
+				">": "&gt;",
+				'"': "&quot;",
+				"'": "&#39;",
+				"`": "&#96;",
+			}[char])
+	);
+
 const load_print_designer = async (wrapper) => {
 	let route = frappe.get_route();
 	let $parent = $(wrapper);
 	let is_print_format;
-	let message = `Print Format <b>${route[1]}</b> not found. <hr/> Would you like to Create or Edit other Print Format?`;
+	// frappe.confirm inserts the message as HTML, so the route segment must be escaped.
+	const format_name_html = escape_html(route[1] ?? "");
+	let message = `Print Format <b>${format_name_html}</b> not found. <hr/> Would you like to Create or Edit other Print Format?`;
 
 	if (route.length > 1 && route[1].length) {
 		is_print_format = await frappe.db.get_value("Print Format", route[1], "print_designer");
 		if (typeof is_print_format.message.print_designer == "number") {
 			is_print_format = is_print_format.message.print_designer;
-			message = `Print Format <b>${route[1]}</b> is not made using Print Designer. <hr/> Would you like to Create or Edit other Print Format?`;
+			message = `Print Format <b>${format_name_html}</b> is not made using Print Designer. <hr/> Would you like to Create or Edit other Print Format?`;
 		} else {
 			is_print_format = false;
 		}
